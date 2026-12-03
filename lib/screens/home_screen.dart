@@ -77,6 +77,11 @@ class _HomeScreenState extends State<HomeScreen> {
             summary: summary,
             totalWalletBalance: store.totalWalletBalance,
           ),
+          const SizedBox(height: 14),
+          _MemberBreakdownCard(
+            users: store.users,
+            memberTotals: store.memberExpenseTotalsForMonth(store.selectedMonth),
+          ),
           const SizedBox(height: 18),
           _SectionHeader(
             title: 'งบประมาณหมวดสำคัญ',
@@ -367,6 +372,103 @@ class _BudgetProgressRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _MemberBreakdownCard extends StatelessWidget {
+  final List<AppUser> users;
+  final Map<String, double> memberTotals;
+
+  const _MemberBreakdownCard({
+    required this.users,
+    required this.memberTotals,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final total = memberTotals.values.fold<double>(0, (s, v) => s + v);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'สรุปยอดจ่ายแยกตามรายบุคคล',
+              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: users.map((u) {
+                final amt = memberTotals[u.userId] ?? 0;
+                final pct = total > 0 ? (amt / total * 100).round() : 0;
+                return Expanded(
+                  child: Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppTheme.border),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 12,
+                              backgroundColor: AppTheme.primarySoft,
+                              child: Text(
+                                u.initials,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppTheme.primary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                u.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              '$pct%',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                color: AppTheme.textSecondary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          formatBaht(amt),
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

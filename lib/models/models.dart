@@ -451,6 +451,8 @@ IconData categoryIconFromKey(String key) {
       return Icons.card_giftcard_rounded;
     case 'swap_horiz':
       return Icons.swap_horiz_rounded;
+    case 'pets':
+      return Icons.pets_rounded;
     default:
       return Icons.category_rounded;
   }
@@ -459,12 +461,13 @@ IconData categoryIconFromKey(String key) {
 const Map<String, String> availableCategoryIcons = {
   'restaurant': 'อาหาร',
   'home': 'บ้าน / ผ่อนบ้าน',
+  'pets': 'น้องแมว',
   'bolt': 'ค่าน้ำค่าไฟ',
   'shopping_basket': 'ของใช้ในบ้าน',
   'build': 'ซ่อมบำรุง',
   'directions_car': 'เดินทาง / น้ำมัน',
   'wifi': 'อินเทอร์เน็ต',
-  'medical_services': 'สุขภาพ',
+  'medical_services': 'สุขภาพ / หาหมอ',
   'movie': 'บันเทิง',
   'savings': 'ออมเงิน',
   'payments': 'เงินเดือน / รายรับ',

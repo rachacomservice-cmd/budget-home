@@ -33,7 +33,7 @@ class CategoryBreakdown {
 }
 
 class ExpenseStore extends ChangeNotifier {
-  static const _storageKey = 'budget_home_state_v1';
+  static const _storageKey = 'budget_home_state_v2';
   static const _uuid = Uuid();
 
   late Household _household;
@@ -109,6 +109,16 @@ class ExpenseStore extends ChangeNotifier {
   }
 
   MonthlySummary get currentMonthSummary => summaryForMonth(_selectedMonth);
+
+  Map<String, double> memberExpenseTotalsForMonth(DateTime month) {
+    final map = <String, double>{for (final u in _users) u.userId: 0};
+    for (final tx in transactionsForMonth(month)) {
+      if (tx.type == TransactionType.expense) {
+        map[tx.userId] = (map[tx.userId] ?? 0) + tx.amount;
+      }
+    }
+    return map;
+  }
 
   List<MonthlySummary> get last6MonthsSummaries {
     final result = <MonthlySummary>[];
@@ -532,39 +542,32 @@ class ExpenseStore extends ChangeNotifier {
 
   void _seedData() {
     final now = DateTime.now();
-    final hid = 'house_baan_sukjai';
+    final hid = 'house_baan_maeow_uan';
 
     _household = Household(
       householdId: hid,
-      name: 'บ้านสุขใจ (ครอบครัวเรา)',
+      name: 'บ้านแมวอ้วน',
       currency: 'THB',
       createdAt: DateTime(now.year, now.month - 6, 1),
     );
 
     _users = [
       AppUser(
-        userId: 'user_dad',
+        userId: 'user_ae',
         householdId: hid,
-        name: 'พ่อ (ต้น)',
-        email: 'ton@baan-sukjai.th',
+        name: 'แอ้',
+        email: 'ae@baan-maeow-uan.th',
         role: UserRole.admin,
       ),
       AppUser(
-        userId: 'user_mom',
+        userId: 'user_nat',
         householdId: hid,
-        name: 'แม่ (แพร)',
-        email: 'prae@baan-sukjai.th',
-        role: UserRole.member,
-      ),
-      AppUser(
-        userId: 'user_son',
-        householdId: hid,
-        name: 'ลูก (ภูมิ)',
-        email: 'poom@baan-sukjai.th',
+        name: 'แน๊ท',
+        email: 'nat@baan-maeow-uan.th',
         role: UserRole.member,
       ),
     ];
-    _currentUserId = 'user_dad';
+    _currentUserId = 'user_ae';
 
     _wallets = [
       Wallet(
@@ -575,16 +578,16 @@ class ExpenseStore extends ChangeNotifier {
         balance: 8500,
       ),
       Wallet(
-        walletId: 'w_kbank',
+        walletId: 'w_ttb',
         householdId: hid,
-        name: 'บัญชี KBank บ้าน',
+        name: 'บัญชี TTB บ้านแมวอ้วน',
         type: WalletType.bank,
         balance: 64200,
       ),
       Wallet(
         walletId: 'w_cc',
         householdId: hid,
-        name: 'บัตรเครดิต KTC',
+        name: 'บัตรเครดิต',
         type: WalletType.creditCard,
         balance: -4850,
       ),
@@ -592,22 +595,58 @@ class ExpenseStore extends ChangeNotifier {
 
     _categories = [
       ExpenseCategory(
-        categoryId: 'cat_food',
-        householdId: hid,
-        name: 'ค่าอาหาร',
-        type: CategoryType.expense,
-        group: CategoryGroup.necessities,
-        iconKey: 'restaurant',
-        colorValue: 0xFFEA580C,
-      ),
-      ExpenseCategory(
         categoryId: 'cat_home_loan',
         householdId: hid,
-        name: 'ค่าผ่อนบ้าน',
+        name: 'ค่าผ่อนบ้าน TTB',
         type: CategoryType.expense,
         group: CategoryGroup.fixed,
         iconKey: 'home',
         colorValue: 0xFF0F766E,
+      ),
+      ExpenseCategory(
+        categoryId: 'cat_cat_food',
+        householdId: hid,
+        name: 'ค่าอาหารแมว',
+        type: CategoryType.expense,
+        group: CategoryGroup.necessities,
+        iconKey: 'pets',
+        colorValue: 0xFFEA580C,
+      ),
+      ExpenseCategory(
+        categoryId: 'cat_cat_med',
+        householdId: hid,
+        name: 'ค่ายาแมว',
+        type: CategoryType.expense,
+        group: CategoryGroup.necessities,
+        iconKey: 'medical_services',
+        colorValue: 0xFFDB2777,
+      ),
+      ExpenseCategory(
+        categoryId: 'cat_cat_vet',
+        householdId: hid,
+        name: 'ค่าพาแมวไปหาหมอ',
+        type: CategoryType.expense,
+        group: CategoryGroup.necessities,
+        iconKey: 'pets',
+        colorValue: 0xFF7C3AED,
+      ),
+      ExpenseCategory(
+        categoryId: 'cat_fuel',
+        householdId: hid,
+        name: 'ค่าน้ำมันรถ',
+        type: CategoryType.expense,
+        group: CategoryGroup.necessities,
+        iconKey: 'directions_car',
+        colorValue: 0xFF0284C7,
+      ),
+      ExpenseCategory(
+        categoryId: 'cat_food',
+        householdId: hid,
+        name: 'ค่าอาหารคน',
+        type: CategoryType.expense,
+        group: CategoryGroup.necessities,
+        iconKey: 'restaurant',
+        colorValue: 0xFFD97706,
       ),
       ExpenseCategory(
         categoryId: 'cat_utilities',
@@ -616,7 +655,7 @@ class ExpenseStore extends ChangeNotifier {
         type: CategoryType.expense,
         group: CategoryGroup.fixed,
         iconKey: 'bolt',
-        colorValue: 0xFFD97706,
+        colorValue: 0xFFCA8A04,
       ),
       ExpenseCategory(
         categoryId: 'cat_supplies',
@@ -634,34 +673,7 @@ class ExpenseStore extends ChangeNotifier {
         type: CategoryType.expense,
         group: CategoryGroup.fixed,
         iconKey: 'wifi',
-        colorValue: 0xFF7C3AED,
-      ),
-      ExpenseCategory(
-        categoryId: 'cat_maintenance',
-        householdId: hid,
-        name: 'ซ่อมบำรุงบ้าน',
-        type: CategoryType.expense,
-        group: CategoryGroup.necessities,
-        iconKey: 'build',
         colorValue: 0xFF475569,
-      ),
-      ExpenseCategory(
-        categoryId: 'cat_transport',
-        householdId: hid,
-        name: 'ค่าน้ำมัน/เดินทาง',
-        type: CategoryType.expense,
-        group: CategoryGroup.lifestyle,
-        iconKey: 'directions_car',
-        colorValue: 0xFF0284C7,
-      ),
-      ExpenseCategory(
-        categoryId: 'cat_lifestyle',
-        householdId: hid,
-        name: 'กินเที่ยวนอกบ้าน',
-        type: CategoryType.expense,
-        group: CategoryGroup.lifestyle,
-        iconKey: 'movie',
-        colorValue: 0xFFDB2777,
       ),
       ExpenseCategory(
         categoryId: 'cat_salary',
@@ -686,27 +698,6 @@ class ExpenseStore extends ChangeNotifier {
     final currentMY = formatMonthYear(now);
     _budgets = [
       Budget(
-        budgetId: 'b_food',
-        householdId: hid,
-        categoryId: 'cat_food',
-        monthYear: currentMY,
-        limitAmount: 15000,
-      ),
-      Budget(
-        budgetId: 'b_supplies',
-        householdId: hid,
-        categoryId: 'cat_supplies',
-        monthYear: currentMY,
-        limitAmount: 5000,
-      ),
-      Budget(
-        budgetId: 'b_utilities',
-        householdId: hid,
-        categoryId: 'cat_utilities',
-        monthYear: currentMY,
-        limitAmount: 4000,
-      ),
-      Budget(
         budgetId: 'b_home_loan',
         householdId: hid,
         categoryId: 'cat_home_loan',
@@ -714,21 +705,42 @@ class ExpenseStore extends ChangeNotifier {
         limitAmount: 18500,
       ),
       Budget(
-        budgetId: 'b_lifestyle',
+        budgetId: 'b_cat_food',
         householdId: hid,
-        categoryId: 'cat_lifestyle',
+        categoryId: 'cat_cat_food',
+        monthYear: currentMY,
+        limitAmount: 4500,
+      ),
+      Budget(
+        budgetId: 'b_cat_vet',
+        householdId: hid,
+        categoryId: 'cat_cat_vet',
+        monthYear: currentMY,
+        limitAmount: 3000,
+      ),
+      Budget(
+        budgetId: 'b_fuel',
+        householdId: hid,
+        categoryId: 'cat_fuel',
         monthYear: currentMY,
         limitAmount: 4000,
+      ),
+      Budget(
+        budgetId: 'b_utilities',
+        householdId: hid,
+        categoryId: 'cat_utilities',
+        monthYear: currentMY,
+        limitAmount: 3500,
       ),
     ];
 
     _recurringBills = [
       RecurringBill(
-        billId: 'bill_loan',
+        billId: 'bill_loan_ttb',
         householdId: hid,
-        title: 'ค่าผ่อนบ้าน ธอส.',
+        title: 'ค่าผ่อนบ้าน TTB',
         categoryId: 'cat_home_loan',
-        walletId: 'w_kbank',
+        walletId: 'w_ttb',
         amount: 18500,
         dueDay: 5,
         lastPaidMonth: currentMY,
@@ -738,8 +750,8 @@ class ExpenseStore extends ChangeNotifier {
         householdId: hid,
         title: 'ค่าไฟฟ้า กฟน.',
         categoryId: 'cat_utilities',
-        walletId: 'w_kbank',
-        amount: 2450,
+        walletId: 'w_ttb',
+        amount: 2150,
         dueDay: 15,
         lastPaidMonth: currentMY,
       ),
@@ -748,14 +760,14 @@ class ExpenseStore extends ChangeNotifier {
         householdId: hid,
         title: 'ค่าน้ำประปา',
         categoryId: 'cat_utilities',
-        walletId: 'w_kbank',
-        amount: 380,
+        walletId: 'w_ttb',
+        amount: 320,
         dueDay: 18,
       ),
       RecurringBill(
         billId: 'bill_net',
         householdId: hid,
-        title: 'ค่าเน็ตบ้าน AIS Fibre',
+        title: 'ค่าเน็ตบ้าน',
         categoryId: 'cat_internet',
         walletId: 'w_cc',
         amount: 640,
@@ -764,126 +776,125 @@ class ExpenseStore extends ChangeNotifier {
     ];
 
     _transactions = [];
-    // Current month realistic transactions (triggers 80% warning on supplies & >80% on food)
     final m0 = DateTime(now.year, now.month, 1);
     _transactions.addAll([
       ExpenseTransaction(
         transactionId: 'tx_1',
         householdId: hid,
-        userId: 'user_dad',
-        walletId: 'w_kbank',
+        userId: 'user_ae',
+        walletId: 'w_ttb',
         categoryId: 'cat_salary',
-        amount: 45000,
+        amount: 35000,
         type: TransactionType.income,
         scope: TransactionScope.shared,
-        note: 'เติมเงินกองกลางบ้าน (พ่อ)',
+        note: 'เติมเงินกองกลางบ้านแมวอ้วน (แอ้)',
         transactionDate: m0,
         createdAt: m0,
       ),
       ExpenseTransaction(
         transactionId: 'tx_2',
         householdId: hid,
-        userId: 'user_mom',
-        walletId: 'w_kbank',
+        userId: 'user_nat',
+        walletId: 'w_ttb',
         categoryId: 'cat_salary',
-        amount: 25000,
+        amount: 35000,
         type: TransactionType.income,
         scope: TransactionScope.shared,
-        note: 'เติมเงินกองกลางบ้าน (แม่)',
+        note: 'เติมเงินกองกลางบ้านแมวอ้วน (แน๊ท)',
         transactionDate: m0.add(const Duration(days: 1)),
         createdAt: m0,
       ),
       ExpenseTransaction(
         transactionId: 'tx_3',
         householdId: hid,
-        userId: 'user_dad',
-        walletId: 'w_kbank',
+        userId: 'user_ae',
+        walletId: 'w_ttb',
         categoryId: 'cat_home_loan',
         amount: 18500,
         type: TransactionType.expense,
         scope: TransactionScope.shared,
-        note: 'จ่ายบิลประจำ: ค่าผ่อนบ้าน ธอส.',
+        note: 'จ่ายค่าผ่อนบ้าน TTB ประจำเดือน',
         transactionDate: DateTime(now.year, now.month, 2),
         createdAt: m0,
       ),
       ExpenseTransaction(
         transactionId: 'tx_4',
         householdId: hid,
-        userId: 'user_mom',
-        walletId: 'w_kbank',
-        categoryId: 'cat_food',
-        amount: 4850,
+        userId: 'user_nat',
+        walletId: 'w_cc',
+        categoryId: 'cat_cat_food',
+        amount: 3850,
         type: TransactionType.expense,
         scope: TransactionScope.shared,
-        note: 'ซื้อของสด Makro ประจำสัปดาห์',
+        note: 'อาหารเม็ด + อาหารเปียก + ทรายแมว',
         transactionDate: DateTime(now.year, now.month, 2),
         createdAt: m0,
       ),
       ExpenseTransaction(
         transactionId: 'tx_5',
         householdId: hid,
-        userId: 'user_dad',
-        walletId: 'w_cc',
-        categoryId: 'cat_supplies',
-        amount: 4250,
+        userId: 'user_ae',
+        walletId: 'w_cash',
+        categoryId: 'cat_cat_med',
+        amount: 950,
         type: TransactionType.expense,
         scope: TransactionScope.shared,
-        note: 'น้ำยาซักผ้า กระดาษทิชชู่ โลตัส',
+        note: 'ยาหยอดเห็บหมัด & วิตามินแมวอ้วน',
         transactionDate: DateTime(now.year, now.month, 3),
         createdAt: m0,
       ),
       ExpenseTransaction(
         transactionId: 'tx_6',
         householdId: hid,
-        userId: 'user_mom',
-        walletId: 'w_kbank',
-        categoryId: 'cat_utilities',
-        amount: 2450,
+        userId: 'user_nat',
+        walletId: 'w_ttb',
+        categoryId: 'cat_cat_vet',
+        amount: 2650,
         type: TransactionType.expense,
         scope: TransactionScope.shared,
-        note: 'ค่าไฟฟ้าประจำเดือน',
+        note: 'พาน้องแมวไปหาหมอ ตรวจสุขภาพประจำปี',
         transactionDate: DateTime(now.year, now.month, 3),
         createdAt: m0,
       ),
       ExpenseTransaction(
         transactionId: 'tx_7',
         householdId: hid,
-        userId: 'user_son',
-        walletId: 'w_cash',
-        categoryId: 'cat_food',
-        amount: 7600,
+        userId: 'user_ae',
+        walletId: 'w_cc',
+        categoryId: 'cat_fuel',
+        amount: 1800,
         type: TransactionType.expense,
         scope: TransactionScope.shared,
-        note: 'กับข้าวและผลไม้ตลาดเย็นทั้งสัปดาห์',
+        note: 'เติมน้ำมันรถ E20 เต็มถัง',
         transactionDate: DateTime(now.year, now.month, 4),
         createdAt: m0,
       ),
       ExpenseTransaction(
         transactionId: 'tx_8',
         householdId: hid,
-        userId: 'user_dad',
+        userId: 'user_ae',
         walletId: 'w_cash',
-        categoryId: 'cat_lifestyle',
-        amount: 4300,
+        categoryId: 'cat_food',
+        amount: 1200,
         type: TransactionType.expense,
         scope: TransactionScope.personal,
-        note: 'นัดทานข้าวและดูหนังส่วนตัว',
+        note: 'ค่ากาแฟและขนมส่วนตัว (แอ้)',
         transactionDate: DateTime(now.year, now.month, 4),
         createdAt: m0,
       ),
     ]);
 
     // Seed previous 5 months for 6-month trend chart
-    final prevExpenses = [38200.0, 41500.0, 36900.0, 44100.0, 39800.0];
-    final prevIncomes = [65000.0, 68000.0, 65000.0, 70000.0, 68000.0];
+    final prevExpenses = [28500.0, 31200.0, 29400.0, 33800.0, 30100.0];
+    final prevIncomes = [65000.0, 68000.0, 65000.0, 70000.0, 70000.0];
     for (int i = 1; i <= 5; i++) {
       final pm = DateTime(now.year, now.month - i, 10);
       _transactions.add(
         ExpenseTransaction(
           transactionId: 'tx_prev_inc_$i',
           householdId: hid,
-          userId: 'user_dad',
-          walletId: 'w_kbank',
+          userId: 'user_ae',
+          walletId: 'w_ttb',
           categoryId: 'cat_salary',
           amount: prevIncomes[5 - i],
           type: TransactionType.income,
@@ -897,13 +908,13 @@ class ExpenseStore extends ChangeNotifier {
         ExpenseTransaction(
           transactionId: 'tx_prev_exp_$i',
           householdId: hid,
-          userId: 'user_mom',
-          walletId: 'w_kbank',
-          categoryId: 'cat_food',
+          userId: 'user_nat',
+          walletId: 'w_ttb',
+          categoryId: 'cat_home_loan',
           amount: prevExpenses[5 - i],
           type: TransactionType.expense,
           scope: TransactionScope.shared,
-          note: 'ค่าใช้จ่ายบ้านเดือน ${pm.month}/${pm.year}',
+          note: 'ค่าใช้จ่ายบ้านแมวอ้วนเดือน ${pm.month}/${pm.year}',
           transactionDate: pm.add(const Duration(days: 2)),
           createdAt: pm,
         ),

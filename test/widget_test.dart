@@ -16,7 +16,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Home screen shows household name and summary
-    expect(find.text('บ้านสุขใจ (ครอบครัวเรา)'), findsOneWidget);
+    expect(find.text('บ้านแมวอ้วน'), findsOneWidget);
     expect(find.text('ยอดคงเหลือสุทธิเดือนนี้'), findsOneWidget);
 
     // Navigate to Transactions tab
