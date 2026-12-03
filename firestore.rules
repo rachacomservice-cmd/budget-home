@@ -1,0 +1,439 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // This security rules file assumes the following data structures:
+    //
+    // 1. Collection: households/{householdId}
+    //    Fields:
+    //      - name: string (required, 1..100 chars)
+    //      - currency: string (required, 1..10 chars, e.g. 'THB')
+    //      - created_at: timestamp (required, immutable)
+    //
+    // 2. Collection: households/{householdId}/users/{userId}
+    //    Fields:
+    //      - name: string (required, 1..100 chars)
+    //      - email: string (required, valid email, <= 254 chars)
+    //      - role: string (required, 'admin' | 'member')
+    //
+    // 3. Collection: households/{householdId}/wallets/{walletId}
+    //    Fields:
+    //      - name: string (required, 1..100 chars)
+    //      - type: string (required, 'cash' | 'bank' | 'credit_card')
+    //      - balance: number (required)
+    //
+    // 4. Collection: households/{householdId}/categories/{categoryId}
+    //    Fields:
+    //      - name: string (required, 1..100 chars)
+    //      - type: string (required, 'income' | 'expense')
+    //      - group: string (required, 'fixed' | 'necessities' | 'lifestyle' | 'savings')
+    //      - icon: string (required, 1..50 chars)
+    //      - color: int (required)
+    //
+    // 5. Collection: households/{householdId}/transactions/{transactionId}
+    //    Fields:
+    //      - user_id: string (required, 1..128 chars, immutable)
+    //      - wallet_id: string (required, 1..128 chars)
+    //      - to_wallet_id: string (optional/nullable, 1..128 chars)
+    //      - category_id: string (required, 1..128 chars)
+    //      - amount: number (required, > 0)
+    //      - type: string (required, 'income' | 'expense' | 'transfer')
+    //      - scope: string (required, 'shared' | 'personal')
+    //      - note: string (required, 0..500 chars)
+    //      - receipt_url: string (optional/nullable, valid http(s) URL, <= 2048 chars)
+    //      - transaction_date: timestamp (required)
+    //      - created_at: timestamp (required, immutable)
+    //
+    // 6. Collection: households/{householdId}/budgets/{budgetId}
+    //    Fields:
+    //      - category_id: string (required, 1..128 chars)
+    //      - month_year: string (required, 'YYYY-MM', e.g. '2026-12')
+    //      - limit_amount: number (required, >= 0)
+    //
+    // 7. Collection: households/{householdId}/recurring_bills/{billId}
+    //    Fields:
+    //      - title: string (required, 1..100 chars)
+    //      - category_id: string (required, 1..128 chars)
+    //      - wallet_id: string (required, 1..128 chars)
+    //      - amount: number (required, > 0)
+    //      - due_day: int (required, 1..31)
+    //      - is_active: bool (required)
+    //      - last_paid_month: string (optional/nullable, 'YYYY-MM')
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user's UID matches the given userId
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Check if the authenticated user belongs to the given household
+    function isHouseholdMember(householdId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/households/$(householdId)/users/$(request.auth.uid));
+    }
+
+    // Check if the authenticated user is an admin of the given household
+    function isHouseholdAdmin(householdId) {
+      return isHouseholdMember(householdId) &&
+        get(/databases/$(database)/documents/households/$(householdId)/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // Check if the parent household document exists (or is created in the same batch)
+    function householdExists(householdId) {
+      return exists(/databases/$(database)/documents/households/$(householdId)) ||
+        getAfter(/databases/$(database)/documents/households/$(householdId)) != null;
+    }
+
+    // Check if this is an atomic batch creation of a brand-new household
+    function isBootstrappingNewHousehold(householdId) {
+      return !exists(/databases/$(database)/documents/households/$(householdId)) &&
+        getAfter(/databases/$(database)/documents/households/$(householdId)) != null;
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that immutable fields have not changed on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string length
+    function validStringLength(field, minLen, maxLen) {
+      return request.resource.data[field] is string &&
+        request.resource.data[field].size() >= minLen &&
+        request.resource.data[field].size() <= maxLen;
+    }
+
+    // Validate optional or nullable string length
+    function isValidOptionalString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] == null ||
+        (request.resource.data[field] is string &&
+         request.resource.data[field].size() >= minLen &&
+         request.resource.data[field].size() <= maxLen);
+    }
+
+    // Validate optional or nullable URL format (must start with https:// or http://)
+    function isValidOptionalUrl(field, maxLen) {
+      return !(field in request.resource.data) ||
+        request.resource.data[field] == null ||
+        (request.resource.data[field] is string &&
+         request.resource.data[field].size() <= maxLen &&
+         (request.resource.data[field].matches('^https://.*') ||
+          request.resource.data[field].matches('^http://.*')));
+    }
+
+    // Validate email format
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 254 &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    // Validate 'YYYY-MM' month string format
+    function isValidMonthYear(value) {
+      return value is string &&
+        value.matches('^\\d{4}-(0[1-9]|1[0-2])$');
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidHousehold(data) {
+      return hasRequiredFields(['name', 'currency', 'created_at']) &&
+        hasOnlyAllowedFields(['name', 'currency', 'created_at']) &&
+        validStringLength('name', 1, 100) &&
+        validStringLength('currency', 1, 10) &&
+        data.created_at is timestamp;
+    }
+
+    function isValidUser(data) {
+      return hasRequiredFields(['name', 'email', 'role']) &&
+        hasOnlyAllowedFields(['name', 'email', 'role']) &&
+        validStringLength('name', 1, 100) &&
+        isValidEmail(data.email) &&
+        data.role in ['admin', 'member'];
+    }
+
+    function isValidWallet(data) {
+      return hasRequiredFields(['name', 'type', 'balance']) &&
+        hasOnlyAllowedFields(['name', 'type', 'balance']) &&
+        validStringLength('name', 1, 100) &&
+        data.type in ['cash', 'bank', 'credit_card'] &&
+        data.balance is number;
+    }
+
+    function isValidCategory(data) {
+      return hasRequiredFields(['name', 'type', 'group', 'icon', 'color']) &&
+        hasOnlyAllowedFields(['name', 'type', 'group', 'icon', 'color']) &&
+        validStringLength('name', 1, 100) &&
+        data.type in ['income', 'expense'] &&
+        data.group in ['fixed', 'necessities', 'lifestyle', 'savings'] &&
+        validStringLength('icon', 1, 50) &&
+        data.color is int;
+    }
+
+    function isValidTransaction(data) {
+      return hasRequiredFields([
+          'user_id',
+          'wallet_id',
+          'category_id',
+          'amount',
+          'type',
+          'scope',
+          'note',
+          'transaction_date',
+          'created_at'
+        ]) &&
+        hasOnlyAllowedFields([
+          'user_id',
+          'wallet_id',
+          'to_wallet_id',
+          'category_id',
+          'amount',
+          'type',
+          'scope',
+          'note',
+          'receipt_url',
+          'transaction_date',
+          'created_at'
+        ]) &&
+        validStringLength('user_id', 1, 128) &&
+        validStringLength('wallet_id', 1, 128) &&
+        isValidOptionalString('to_wallet_id', 1, 128) &&
+        validStringLength('category_id', 1, 128) &&
+        data.amount is number && data.amount > 0 &&
+        data.type in ['income', 'expense', 'transfer'] &&
+        data.scope in ['shared', 'personal'] &&
+        validStringLength('note', 0, 500) &&
+        isValidOptionalUrl('receipt_url', 2048) &&
+        data.transaction_date is timestamp &&
+        data.created_at is timestamp;
+    }
+
+    function isValidBudget(data) {
+      return hasRequiredFields(['category_id', 'month_year', 'limit_amount']) &&
+        hasOnlyAllowedFields(['category_id', 'month_year', 'limit_amount']) &&
+        validStringLength('category_id', 1, 128) &&
+        isValidMonthYear(data.month_year) &&
+        data.limit_amount is number && data.limit_amount >= 0;
+    }
+
+    function isValidRecurringBill(data) {
+      return hasRequiredFields([
+          'title',
+          'category_id',
+          'wallet_id',
+          'amount',
+          'due_day',
+          'is_active'
+        ]) &&
+        hasOnlyAllowedFields([
+          'title',
+          'category_id',
+          'wallet_id',
+          'amount',
+          'due_day',
+          'is_active',
+          'last_paid_month'
+        ]) &&
+        validStringLength('title', 1, 100) &&
+        validStringLength('category_id', 1, 128) &&
+        validStringLength('wallet_id', 1, 128) &&
+        data.amount is number && data.amount > 0 &&
+        data.due_day is int && data.due_day >= 1 && data.due_day <= 31 &&
+        data.is_active is bool &&
+        (!( 'last_paid_month' in data ) ||
+         data.last_paid_month == null ||
+         isValidMonthYear(data.last_paid_month));
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /households/{householdId} {
+      // Any authenticated user belonging to this household can read
+      allow read: if isHouseholdMember(householdId);
+
+      // Any authenticated user can create a new household
+      allow create: if isSignedIn() &&
+        isValidHousehold(request.resource.data);
+
+      // Only household admin can update or delete
+      allow update: if isHouseholdAdmin(householdId) &&
+        isValidHousehold(request.resource.data) &&
+        areImmutableFieldsUnchanged(['created_at']);
+
+      allow delete: if isHouseholdAdmin(householdId);
+
+      // -------------------------------------------------------------
+      // Users (Household Members)
+      // -------------------------------------------------------------
+      match /users/{userId} {
+        // Any member of the household can read member profiles
+        allow read: if isHouseholdMember(householdId);
+
+        // Authenticated user creating their own profile (as 'member', or 'admin'
+        // only when atomically bootstrapping a brand-new household) or household admin
+        allow create: if isSignedIn() &&
+          householdExists(householdId) &&
+          isValidUser(request.resource.data) &&
+          (
+            isHouseholdAdmin(householdId) ||
+            (isOwner(userId) &&
+             (request.resource.data.role == 'member' ||
+              isBootstrappingNewHousehold(householdId)))
+          );
+
+        // User updating their own name only (cannot self-escalate role) or household admin
+        allow update: if isSignedIn() &&
+          isValidUser(request.resource.data) &&
+          (
+            isHouseholdAdmin(householdId) ||
+            (isOwner(userId) &&
+             isHouseholdMember(householdId) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']))
+          );
+
+        // Only household admin can delete members
+        allow delete: if isHouseholdAdmin(householdId);
+      }
+
+      // -------------------------------------------------------------
+      // Wallets
+      // -------------------------------------------------------------
+      match /wallets/{walletId} {
+        // Any member of the household can read wallets
+        allow read: if isHouseholdMember(householdId);
+
+        // Only household admin can create or delete wallets
+        allow create: if isHouseholdAdmin(householdId) &&
+          isValidWallet(request.resource.data);
+
+        allow delete: if isHouseholdAdmin(householdId);
+
+        // Household admin can update any wallet field;
+        // household members can update only the balance (e.g., via transaction)
+        allow update: if isValidWallet(request.resource.data) &&
+          (
+            isHouseholdAdmin(householdId) ||
+            (isHouseholdMember(householdId) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['balance']))
+          );
+      }
+
+      // -------------------------------------------------------------
+      // Categories
+      // -------------------------------------------------------------
+      match /categories/{categoryId} {
+        // Any member of the household can read categories
+        allow read: if isHouseholdMember(householdId);
+
+        // Only household admin can create, update, or delete categories
+        allow create: if isHouseholdAdmin(householdId) &&
+          isValidCategory(request.resource.data);
+
+        allow update: if isHouseholdAdmin(householdId) &&
+          isValidCategory(request.resource.data);
+
+        allow delete: if isHouseholdAdmin(householdId);
+      }
+
+      // -------------------------------------------------------------
+      // Transactions
+      // -------------------------------------------------------------
+      match /transactions/{transactionId} {
+        // Admin can read all; member can read shared transactions or their own personal ones
+        allow read: if isHouseholdAdmin(householdId) ||
+          (isHouseholdMember(householdId) &&
+           (resource.data.scope == 'shared' ||
+            resource.data.user_id == request.auth.uid));
+
+        // Any household member can create a transaction attributed to themselves
+        allow create: if isHouseholdMember(householdId) &&
+          request.resource.data.user_id == request.auth.uid &&
+          isValidTransaction(request.resource.data);
+
+        // Household admin or the transaction creator can update (user_id & created_at immutable)
+        allow update: if (isHouseholdAdmin(householdId) ||
+            (isHouseholdMember(householdId) && resource.data.user_id == request.auth.uid)) &&
+          isValidTransaction(request.resource.data) &&
+          areImmutableFieldsUnchanged(['user_id', 'created_at']);
+
+        // Household admin or the transaction creator can delete
+        allow delete: if isHouseholdAdmin(householdId) ||
+          (isHouseholdMember(householdId) && resource.data.user_id == request.auth.uid);
+      }
+
+      // -------------------------------------------------------------
+      // Budgets
+      // -------------------------------------------------------------
+      match /budgets/{budgetId} {
+        // Any member of the household can read budgets
+        allow read: if isHouseholdMember(householdId);
+
+        // Only household admin can create, update, or delete budgets
+        allow create: if isHouseholdAdmin(householdId) &&
+          isValidBudget(request.resource.data);
+
+        allow update: if isHouseholdAdmin(householdId) &&
+          isValidBudget(request.resource.data);
+
+        allow delete: if isHouseholdAdmin(householdId);
+      }
+
+      // -------------------------------------------------------------
+      // Recurring Bills
+      // -------------------------------------------------------------
+      match /recurring_bills/{billId} {
+        // Any member of the household can read recurring bills
+        allow read: if isHouseholdMember(householdId);
+
+        // Only household admin can create or delete recurring bills
+        allow create: if isHouseholdAdmin(householdId) &&
+          isValidRecurringBill(request.resource.data);
+
+        allow delete: if isHouseholdAdmin(householdId);
+
+        // Household admin can update any bill field;
+        // household members can update only last_paid_month when paying a bill
+        allow update: if isValidRecurringBill(request.resource.data) &&
+          (
+            isHouseholdAdmin(householdId) ||
+            (isHouseholdMember(householdId) &&
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['last_paid_month']))
+          );
+      }
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
