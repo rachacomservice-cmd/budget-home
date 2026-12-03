@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
@@ -5,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/models.dart';
+import 'firebase_sync_service.dart';
 
 class MonthlySummary {
   final String monthYear;
@@ -47,11 +49,15 @@ class ExpenseStore extends ChangeNotifier {
   DateTime _selectedMonth = DateTime(DateTime.now().year, DateTime.now().month);
   bool _initialized = false;
 
+  FirebaseSyncService? _sync;
+  final List<StreamSubscription<dynamic>> _subs = [];
+
   ExpenseStore() {
     _seedData();
   }
 
   bool get isInitialized => _initialized;
+  bool get isCloudSynced => _sync != null && _sync!.isAvailable;
   Household get household => _household;
   List<AppUser> get users => List.unmodifiable(_users);
   AppUser get currentUser => _users.firstWhere(
@@ -321,6 +327,80 @@ class ExpenseStore extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> attachFirebase({
+    required FirebaseSyncService sync,
+    required String householdId,
+    required String householdName,
+    required String uid,
+    required String userName,
+    required String email,
+    required bool createIfMissing,
+  }) async {
+    await detachFirebase();
+    _sync = sync;
+    _currentUserId = uid;
+    _household = Household(
+      householdId: householdId,
+      name: householdName,
+      currency: 'THB',
+      createdAt: DateTime.now(),
+    );
+
+    await sync.ensureHouseholdMember(
+      householdId: householdId,
+      householdName: householdName,
+      uid: uid,
+      name: userName,
+      email: email,
+      createIfMissing: createIfMissing,
+      defaultWallets: _wallets,
+      defaultCategories: _categories,
+    );
+
+    _subs.addAll([
+      sync.watchUsers(householdId).listen((list) {
+        if (list.isNotEmpty) {
+          _users = list;
+          notifyListeners();
+        }
+      }),
+      sync.watchWallets(householdId).listen((list) {
+        if (list.isNotEmpty) {
+          _wallets = list;
+          notifyListeners();
+        }
+      }),
+      sync.watchCategories(householdId).listen((list) {
+        if (list.isNotEmpty) {
+          _categories = list;
+          notifyListeners();
+        }
+      }),
+      sync.watchTransactions(householdId).listen((list) {
+        _transactions = list;
+        notifyListeners();
+      }),
+      sync.watchBudgets(householdId).listen((list) {
+        _budgets = list;
+        notifyListeners();
+      }),
+      sync.watchRecurringBills(householdId).listen((list) {
+        _recurringBills = list;
+        notifyListeners();
+      }),
+    ]);
+    notifyListeners();
+  }
+
+  Future<void> detachFirebase() async {
+    for (final s in _subs) {
+      await s.cancel();
+    }
+    _subs.clear();
+    _sync = null;
+    notifyListeners();
+  }
+
   /// Adds a transaction and returns any newly triggered budget alert (80% or 100%).
   Future<BudgetProgress?> addTransaction({
     required double amount,
@@ -357,6 +437,16 @@ class ExpenseStore extends ChangeNotifier {
     notifyListeners();
     await _persist();
 
+    if (isCloudSynced) {
+      await _sync!.saveTransaction(tx);
+      for (final w in _wallets) {
+        if (w.walletId == tx.walletId || w.walletId == tx.toWalletId) {
+          await _sync!.updateWalletBalance(
+              _household.householdId, w.walletId, w.balance);
+        }
+      }
+    }
+
     if (type == TransactionType.expense) {
       final progresses = budgetProgressForMonth(txDate);
       for (final bp in progresses) {
@@ -379,6 +469,16 @@ class ExpenseStore extends ChangeNotifier {
     _applyWalletDelta(tx, reverse: true);
     notifyListeners();
     await _persist();
+
+    if (isCloudSynced) {
+      await _sync!.deleteTransaction(_household.householdId, transactionId);
+      for (final w in _wallets) {
+        if (w.walletId == tx.walletId || w.walletId == tx.toWalletId) {
+          await _sync!.updateWalletBalance(
+              _household.householdId, w.walletId, w.balance);
+        }
+      }
+    }
   }
 
   void _applyWalletDelta(ExpenseTransaction tx, {required bool reverse}) {
@@ -408,21 +508,23 @@ class ExpenseStore extends ChangeNotifier {
     final idx = _budgets.indexWhere(
       (b) => b.categoryId == categoryId && b.monthYear == monthYear,
     );
+    late Budget saved;
     if (idx >= 0) {
-      _budgets[idx] = _budgets[idx].copyWith(limitAmount: limitAmount);
+      saved = _budgets[idx].copyWith(limitAmount: limitAmount);
+      _budgets[idx] = saved;
     } else {
-      _budgets.add(
-        Budget(
-          budgetId: 'b_${_uuid.v4().substring(0, 8)}',
-          householdId: _household.householdId,
-          categoryId: categoryId,
-          monthYear: monthYear,
-          limitAmount: limitAmount,
-        ),
+      saved = Budget(
+        budgetId: 'b_${_uuid.v4().substring(0, 8)}',
+        householdId: _household.householdId,
+        categoryId: categoryId,
+        monthYear: monthYear,
+        limitAmount: limitAmount,
       );
+      _budgets.add(saved);
     }
     notifyListeners();
     await _persist();
+    if (isCloudSynced) await _sync!.saveBudget(saved);
   }
 
   Future<void> addCategory({
@@ -433,19 +535,19 @@ class ExpenseStore extends ChangeNotifier {
     required int colorValue,
   }) async {
     if (!isAdmin || name.trim().isEmpty) return;
-    _categories.add(
-      ExpenseCategory(
-        categoryId: 'cat_${_uuid.v4().substring(0, 8)}',
-        householdId: _household.householdId,
-        name: name.trim(),
-        type: type,
-        group: group,
-        iconKey: iconKey,
-        colorValue: colorValue,
-      ),
+    final cat = ExpenseCategory(
+      categoryId: 'cat_${_uuid.v4().substring(0, 8)}',
+      householdId: _household.householdId,
+      name: name.trim(),
+      type: type,
+      group: group,
+      iconKey: iconKey,
+      colorValue: colorValue,
     );
+    _categories.add(cat);
     notifyListeners();
     await _persist();
+    if (isCloudSynced) await _sync!.saveCategory(cat);
   }
 
   Future<void> deleteCategory(String categoryId) async {
@@ -454,6 +556,9 @@ class ExpenseStore extends ChangeNotifier {
     _budgets.removeWhere((b) => b.categoryId == categoryId);
     notifyListeners();
     await _persist();
+    if (isCloudSynced) {
+      await _sync!.deleteCategory(_household.householdId, categoryId);
+    }
   }
 
   Future<void> addWallet({
@@ -462,17 +567,17 @@ class ExpenseStore extends ChangeNotifier {
     required double initialBalance,
   }) async {
     if (!isAdmin || name.trim().isEmpty) return;
-    _wallets.add(
-      Wallet(
-        walletId: 'w_${_uuid.v4().substring(0, 8)}',
-        householdId: _household.householdId,
-        name: name.trim(),
-        type: type,
-        balance: initialBalance,
-      ),
+    final wallet = Wallet(
+      walletId: 'w_${_uuid.v4().substring(0, 8)}',
+      householdId: _household.householdId,
+      name: name.trim(),
+      type: type,
+      balance: initialBalance,
     );
+    _wallets.add(wallet);
     notifyListeners();
     await _persist();
+    if (isCloudSynced) await _sync!.saveWallet(wallet);
   }
 
   Future<void> addRecurringBill({
@@ -483,19 +588,19 @@ class ExpenseStore extends ChangeNotifier {
     required int dueDay,
   }) async {
     if (!isAdmin || title.trim().isEmpty || amount <= 0) return;
-    _recurringBills.add(
-      RecurringBill(
-        billId: 'bill_${_uuid.v4().substring(0, 8)}',
-        householdId: _household.householdId,
-        title: title.trim(),
-        categoryId: categoryId,
-        walletId: walletId,
-        amount: amount,
-        dueDay: dueDay.clamp(1, 31),
-      ),
+    final bill = RecurringBill(
+      billId: 'bill_${_uuid.v4().substring(0, 8)}',
+      householdId: _household.householdId,
+      title: title.trim(),
+      categoryId: categoryId,
+      walletId: walletId,
+      amount: amount,
+      dueDay: dueDay.clamp(1, 31),
     );
+    _recurringBills.add(bill);
     notifyListeners();
     await _persist();
+    if (isCloudSynced) await _sync!.saveRecurringBill(bill);
   }
 
   Future<BudgetProgress?> payRecurringBill(RecurringBill bill) async {
@@ -505,6 +610,9 @@ class ExpenseStore extends ChangeNotifier {
       _recurringBills[idx] = _recurringBills[idx].copyWith(
         lastPaidMonth: monthYear,
       );
+    }
+    if (isCloudSynced) {
+      await _sync!.markBillPaid(_household.householdId, bill.billId, monthYear);
     }
     return addTransaction(
       amount: bill.amount,

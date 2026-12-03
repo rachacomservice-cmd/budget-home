@@ -20,6 +20,31 @@ class SettingsScreen extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
         children: [
+          Card(
+            child: ListTile(
+              leading: Icon(
+                store.isCloudSynced
+                    ? Icons.cloud_done_rounded
+                    : Icons.cloud_off_rounded,
+                color: store.isCloudSynced
+                    ? AppTheme.incomeGreen
+                    : AppTheme.textSecondary,
+              ),
+              title: Text(
+                store.isCloudSynced
+                    ? 'ซิงค์ Firebase Cloud อัตโนมัติแล้ว'
+                    : 'โหมดบันทึกในเครื่อง (Local)',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: Text(
+                store.isCloudSynced
+                    ? 'รหัสบ้าน: ${store.household.householdId}'
+                    : 'รัน flutterfire configure (baan-maeow-uan) เพื่อซิงค์ข้ามเครื่อง',
+                style: const TextStyle(fontSize: 12),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
           _SectionTitle('ผู้ใช้งานปัจจุบัน (สลับเพื่อทดสอบสิทธิ์ Admin/Member)'),
           Card(
             child: Column(
