@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "623562489184",
+    "project_id": "baan-maeow-uan",
+    "storage_bucket": "baan-maeow-uan.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:623562489184:android:f7779679f8171f4ae23205",
+        "android_client_info": {
+          "package_name": "com.rachacom.budgethome.budget_home"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD7eED1p1jzeoZppkEV1EFW1mQdV8ADlAg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
