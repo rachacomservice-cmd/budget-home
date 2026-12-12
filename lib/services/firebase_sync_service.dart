@@ -44,6 +44,21 @@ class FirebaseSyncService {
     await _auth.signOut();
   }
 
+  String _walletTypeToDb(WalletType type) =>
+      type == WalletType.creditCard ? 'credit_card' : type.name;
+
+  Wallet _walletFromDoc(String householdId, String id, Map<String, dynamic> raw) {
+    final data = Map<String, dynamic>.from(raw);
+    if (data['type'] == 'credit_card') {
+      data['type'] = WalletType.creditCard.name;
+    }
+    return Wallet.fromJson({
+      ...data,
+      'wallet_id': id,
+      'household_id': householdId,
+    });
+  }
+
   /// Creates a new household (with caller as Admin + default บ้านแมวอ้วน categories/wallets)
   /// or joins an existing household as Member.
   Future<void> ensureHouseholdMember({
@@ -63,26 +78,31 @@ class FirebaseSyncService {
       if (!createIfMissing) {
         throw Exception('ไม่พบรหัสบ้าน "$householdId" กรุณาตรวจสอบอีกครั้ง');
       }
-      final batch = _db.batch();
-      batch.set(hRef, {
+      // Step 1: Atomically create household + creator as admin
+      final initBatch = _db.batch();
+      initBatch.set(hRef, {
         'name': householdName,
         'currency': 'THB',
         'created_at': FieldValue.serverTimestamp(),
       });
-      batch.set(hRef.collection('users').doc(uid), {
+      initBatch.set(hRef.collection('users').doc(uid), {
         'name': name,
         'email': email,
         'role': 'admin',
       });
+      await initBatch.commit();
+
+      // Step 2: Seed default wallets & categories now that caller is admin
+      final seedBatch = _db.batch();
       for (final w in defaultWallets) {
-        batch.set(hRef.collection('wallets').doc(w.walletId), {
+        seedBatch.set(hRef.collection('wallets').doc(w.walletId), {
           'name': w.name,
-          'type': w.type.name,
+          'type': _walletTypeToDb(w.type),
           'balance': w.balance,
         });
       }
       for (final c in defaultCategories) {
-        batch.set(hRef.collection('categories').doc(c.categoryId), {
+        seedBatch.set(hRef.collection('categories').doc(c.categoryId), {
           'name': c.name,
           'type': c.type.name,
           'group': c.group.name,
@@ -90,7 +110,7 @@ class FirebaseSyncService {
           'color': c.colorValue,
         });
       }
-      await batch.commit();
+      await seedBatch.commit();
     } else {
       final uRef = hRef.collection('users').doc(uid);
       final uSnap = await uRef.get();
@@ -126,11 +146,7 @@ class FirebaseSyncService {
         .collection('wallets')
         .snapshots()
         .map((snap) => snap.docs
-            .map((d) => Wallet.fromJson({
-                  ...d.data(),
-                  'wallet_id': d.id,
-                  'household_id': householdId,
-                }))
+            .map((d) => _walletFromDoc(householdId, d.id, d.data()))
             .toList());
   }
 
@@ -299,7 +315,7 @@ class FirebaseSyncService {
         .doc(wallet.walletId)
         .set({
       'name': wallet.name,
-      'type': wallet.type.name,
+      'type': _walletTypeToDb(wallet.type),
       'balance': wallet.balance,
     });
   }

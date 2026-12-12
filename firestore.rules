@@ -24,7 +24,7 @@ service cloud.firestore {
     // 3. Collection: households/{householdId}/wallets/{walletId}
     //    Fields:
     //      - name: string (required, 1..100 chars)
-    //      - type: string (required, 'cash' | 'bank' | 'credit_card')
+    //      - type: string (required, 'cash' | 'bank' | 'credit_card' | 'creditCard')
     //      - balance: number (required)
     //
     // 4. Collection: households/{householdId}/categories/{categoryId}
@@ -105,6 +105,15 @@ service cloud.firestore {
         getAfter(/databases/$(database)/documents/households/$(householdId)) != null;
     }
 
+    // Check if the authenticated user will be an admin of a newly bootstrapped household
+    // after the current atomic WriteBatch commits (for default wallets/categories creation)
+    function isHouseholdAdminAfter(householdId) {
+      return isSignedIn() &&
+        isBootstrappingNewHousehold(householdId) &&
+        existsAfter(/databases/$(database)/documents/households/$(householdId)/users/$(request.auth.uid)) &&
+        getAfter(/databases/$(database)/documents/households/$(householdId)/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
     // Validate required fields exist
     function hasRequiredFields(fields) {
       return request.resource.data.keys().hasAll(fields);
@@ -183,7 +192,7 @@ service cloud.firestore {
       return hasRequiredFields(['name', 'type', 'balance']) &&
         hasOnlyAllowedFields(['name', 'type', 'balance']) &&
         validStringLength('name', 1, 100) &&
-        data.type in ['cash', 'bank', 'credit_card'] &&
+        data.type in ['cash', 'bank', 'credit_card', 'creditCard'] &&
         data.balance is number;
     }
 
@@ -277,8 +286,9 @@ service cloud.firestore {
     // ===============================================================
 
     match /households/{householdId} {
-      // Any authenticated user belonging to this household can read
-      allow read: if isHouseholdMember(householdId);
+      // Any authenticated user can read non-sensitive household metadata
+      // (name, currency, created_at) to check existence when creating or joining
+      allow read: if isSignedIn();
 
       // Any authenticated user can create a new household
       allow create: if isSignedIn() &&
@@ -331,8 +341,8 @@ service cloud.firestore {
         // Any member of the household can read wallets
         allow read: if isHouseholdMember(householdId);
 
-        // Only household admin can create or delete wallets
-        allow create: if isHouseholdAdmin(householdId) &&
+        // Only household admin (or bootstrapping admin in the same WriteBatch) can create wallets
+        allow create: if (isHouseholdAdmin(householdId) || isHouseholdAdminAfter(householdId)) &&
           isValidWallet(request.resource.data);
 
         allow delete: if isHouseholdAdmin(householdId);
@@ -354,8 +364,8 @@ service cloud.firestore {
         // Any member of the household can read categories
         allow read: if isHouseholdMember(householdId);
 
-        // Only household admin can create, update, or delete categories
-        allow create: if isHouseholdAdmin(householdId) &&
+        // Only household admin (or bootstrapping admin in the same WriteBatch) can create categories
+        allow create: if (isHouseholdAdmin(householdId) || isHouseholdAdminAfter(householdId)) &&
           isValidCategory(request.resource.data);
 
         allow update: if isHouseholdAdmin(householdId) &&
