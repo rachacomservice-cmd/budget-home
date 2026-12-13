@@ -249,6 +249,31 @@ class BudgetBillsScreen extends StatelessWidget {
                           ],
                         ),
                       ),
+                      if (store.isAdmin)
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline_rounded,
+                              color: AppTheme.expenseRed),
+                          onPressed: () async {
+                            final ok = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('ลบบิลประจำ'),
+                                content: Text('ลบ "${bill.title}" ?'),
+                                actions: [
+                                  TextButton(
+                                      onPressed: () => Navigator.pop(ctx, false),
+                                      child: const Text('ยกเลิก')),
+                                  FilledButton(
+                                      onPressed: () => Navigator.pop(ctx, true),
+                                      child: const Text('ลบ')),
+                                ],
+                              ),
+                            );
+                            if (ok == true) {
+                              await store.deleteRecurringBill(bill.billId);
+                            }
+                          },
+                        ),
                       if (isPaid)
                         const Chip(
                           avatar: Icon(Icons.check_circle_rounded,

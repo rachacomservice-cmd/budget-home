@@ -53,6 +53,8 @@ class AppUser {
   final String name;
   final String email;
   final UserRole role;
+  final String phone;
+  final String bio;
 
   const AppUser({
     required this.userId,
@@ -60,7 +62,19 @@ class AppUser {
     required this.name,
     required this.email,
     required this.role,
+    this.phone = '',
+    this.bio = '',
   });
+
+  AppUser copyWith({String? name, String? phone, String? bio}) => AppUser(
+        userId: userId,
+        householdId: householdId,
+        name: name ?? this.name,
+        email: email,
+        role: role,
+        phone: phone ?? this.phone,
+        bio: bio ?? this.bio,
+      );
 
   bool get isAdmin => role == UserRole.admin;
 
@@ -78,6 +92,8 @@ class AppUser {
         'name': name,
         'email': email,
         'role': role.name,
+        'phone': phone,
+        'bio': bio,
       };
 
   factory AppUser.fromJson(Map<String, dynamic> json) => AppUser(
@@ -89,6 +105,8 @@ class AppUser {
           (r) => r.name == json['role'],
           orElse: () => UserRole.member,
         ),
+        phone: (json['phone'] as String?) ?? '',
+        bio: (json['bio'] as String?) ?? '',
       );
 }
 

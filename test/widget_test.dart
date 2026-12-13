@@ -12,8 +12,18 @@ void main() {
   testWidgets('App renders dashboard, navigates tabs, and logs transaction',
       (WidgetTester tester) async {
     final store = ExpenseStore();
+    await store.init();
     await tester.pumpWidget(BudgetHomeApp(store: store));
     await tester.pumpAndSettle();
+
+    // First launch asks to set the central fund before anything else
+    expect(find.text('ตั้งงบค่าใช้จ่ายส่วนกลาง'), findsOneWidget);
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), '10000');
+    await tester.enterText(fields.at(1), '5000');
+    await tester.tap(find.text('บันทึก'));
+    await tester.pumpAndSettle();
+    expect(store.monthlyFundTotal, 15000);
 
     // Home screen shows household name and summary
     expect(find.text('บ้านแมวอ้วน'), findsOneWidget);

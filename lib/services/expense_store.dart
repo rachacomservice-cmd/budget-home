@@ -256,6 +256,10 @@ class ExpenseStore extends ChangeNotifier {
         _recurringBills = (map['recurring_bills'] as List)
             .map((e) => RecurringBill.fromJson(e as Map<String, dynamic>))
             .toList();
+        final f = map['fund'];
+        if (f is Map) {
+          _fund = f.map((k, v) => MapEntry(k as String, (v as num).toDouble()));
+        }
       }
     } catch (_) {
       // Keep seeded data if storage read fails
@@ -276,6 +280,7 @@ class ExpenseStore extends ChangeNotifier {
         'transactions': _transactions.map((e) => e.toJson()).toList(),
         'budgets': _budgets.map((e) => e.toJson()).toList(),
         'recurring_bills': _recurringBills.map((e) => e.toJson()).toList(),
+        'fund': _fund,
       };
       await prefs.setString(_storageKey, jsonEncode(data));
     } catch (_) {
@@ -337,6 +342,8 @@ class ExpenseStore extends ChangeNotifier {
     required bool createIfMissing,
   }) async {
     await detachFirebase();
+    _fund = {};
+    fundLoaded = false;
     _sync = sync;
     _currentUserId = uid;
     _household = Household(
@@ -384,6 +391,11 @@ class ExpenseStore extends ChangeNotifier {
         _budgets = list;
         notifyListeners();
       }),
+      sync.watchFund(householdId).listen((map) {
+        _fund = map;
+        fundLoaded = true;
+        notifyListeners();
+      }),
       sync.watchRecurringBills(householdId).listen((list) {
         _recurringBills = list;
         notifyListeners();
@@ -399,6 +411,125 @@ class ExpenseStore extends ChangeNotifier {
     _subs.clear();
     _sync = null;
     notifyListeners();
+  }
+
+
+  // ---------------------------------------------------------------
+  // Cloud helpers: never block the UI on network / permission errors.
+  // Firestore queues writes offline, so awaiting them can hang forever.
+  // ---------------------------------------------------------------
+  Object? lastSyncError;
+
+  void _bg(Future<void> Function() op) {
+    try {
+      op().catchError((Object e) {
+        lastSyncError = e;
+        notifyListeners();
+      });
+    } catch (e) {
+      lastSyncError = e;
+    }
+  }
+
+  void _syncWalletBalances(ExpenseTransaction tx) {
+    for (final w in _wallets) {
+      if (w.walletId == tx.walletId || w.walletId == tx.toWalletId) {
+        _bg(() => _sync!
+            .updateWalletBalance(_household.householdId, w.walletId, w.balance));
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // Central fund (งบค่าใช้จ่ายส่วนกลาง): monthly amount per member
+  // ---------------------------------------------------------------
+  Map<String, double> _fund = {};
+  bool fundLoaded = false;
+
+  Map<String, double> get fundContributions => Map.unmodifiable(_fund);
+  double get monthlyFundTotal => _fund.values.fold(0.0, (a, b) => a + b);
+  bool get isFundConfigured => monthlyFundTotal > 0;
+
+  double fundSpentForMonth(DateTime month) {
+    double total = 0;
+    for (final tx in _transactions) {
+      if (tx.type == TransactionType.expense &&
+          tx.scope == TransactionScope.shared &&
+          tx.transactionDate.year == month.year &&
+          tx.transactionDate.month == month.month) {
+        total += tx.amount;
+      }
+    }
+    return total;
+  }
+
+  Future<void> setFundContributions(Map<String, double> values) async {
+    _fund = {...values};
+    notifyListeners();
+    await _persist();
+    if (isCloudSynced) {
+      for (final e in values.entries) {
+        _bg(() => _sync!
+            .saveFundContribution(_household.householdId, e.key, e.value));
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------
+  // Profile & deletions
+  // ---------------------------------------------------------------
+  Future<void> updateMyProfile({
+    required String name,
+    required String phone,
+    required String bio,
+  }) async {
+    if (name.trim().isEmpty) return;
+    final idx = _users.indexWhere((u) => u.userId == _currentUserId);
+    if (idx < 0) return;
+    _users[idx] = _users[idx]
+        .copyWith(name: name.trim(), phone: phone.trim(), bio: bio.trim());
+    final updated = _users[idx];
+    notifyListeners();
+    await _persist();
+    if (isCloudSynced) {
+      _bg(() => _sync!.saveUserProfile(_household.householdId, updated));
+    }
+  }
+
+  Future<void> removeMember(String userId) async {
+    if (!isAdmin || userId == _currentUserId) return;
+    _users.removeWhere((u) => u.userId == userId);
+    _fund.remove(userId);
+    notifyListeners();
+    await _persist();
+    if (isCloudSynced) {
+      _bg(() => _sync!.deleteUser(_household.householdId, userId));
+    }
+  }
+
+  Future<void> deleteWallet(String walletId) async {
+    if (!isAdmin || _wallets.length <= 1) return;
+    _wallets.removeWhere((w) => w.walletId == walletId);
+    notifyListeners();
+    await _persist();
+    if (isCloudSynced) {
+      _bg(() => _sync!.deleteWallet(_household.householdId, walletId));
+    }
+  }
+
+  Future<void> deleteRecurringBill(String billId) async {
+    if (!isAdmin) return;
+    _recurringBills.removeWhere((b) => b.billId == billId);
+    notifyListeners();
+    await _persist();
+    if (isCloudSynced) {
+      _bg(() => _sync!.deleteRecurringBill(_household.householdId, billId));
+    }
+  }
+
+  Future<void> deleteBudgetsForMonthCategory(
+      String categoryId, String monthYear) async {
+    // Budgets are removed when the category is deleted; kept for API symmetry.
   }
 
   /// Adds a transaction and returns any newly triggered budget alert (80% or 100%).
@@ -438,13 +569,8 @@ class ExpenseStore extends ChangeNotifier {
     await _persist();
 
     if (isCloudSynced) {
-      await _sync!.saveTransaction(tx);
-      for (final w in _wallets) {
-        if (w.walletId == tx.walletId || w.walletId == tx.toWalletId) {
-          await _sync!.updateWalletBalance(
-              _household.householdId, w.walletId, w.balance);
-        }
-      }
+      _bg(() => _sync!.saveTransaction(tx));
+      _syncWalletBalances(tx);
     }
 
     if (type == TransactionType.expense) {
@@ -471,13 +597,8 @@ class ExpenseStore extends ChangeNotifier {
     await _persist();
 
     if (isCloudSynced) {
-      await _sync!.deleteTransaction(_household.householdId, transactionId);
-      for (final w in _wallets) {
-        if (w.walletId == tx.walletId || w.walletId == tx.toWalletId) {
-          await _sync!.updateWalletBalance(
-              _household.householdId, w.walletId, w.balance);
-        }
-      }
+      _bg(() => _sync!.deleteTransaction(_household.householdId, transactionId));
+      _syncWalletBalances(tx);
     }
   }
 
@@ -524,7 +645,7 @@ class ExpenseStore extends ChangeNotifier {
     }
     notifyListeners();
     await _persist();
-    if (isCloudSynced) await _sync!.saveBudget(saved);
+    if (isCloudSynced) _bg(() => _sync!.saveBudget(saved));
   }
 
   Future<void> addCategory({
@@ -547,7 +668,7 @@ class ExpenseStore extends ChangeNotifier {
     _categories.add(cat);
     notifyListeners();
     await _persist();
-    if (isCloudSynced) await _sync!.saveCategory(cat);
+    if (isCloudSynced) _bg(() => _sync!.saveCategory(cat));
   }
 
   Future<void> deleteCategory(String categoryId) async {
@@ -557,7 +678,7 @@ class ExpenseStore extends ChangeNotifier {
     notifyListeners();
     await _persist();
     if (isCloudSynced) {
-      await _sync!.deleteCategory(_household.householdId, categoryId);
+      _bg(() => _sync!.deleteCategory(_household.householdId, categoryId));
     }
   }
 
@@ -577,7 +698,7 @@ class ExpenseStore extends ChangeNotifier {
     _wallets.add(wallet);
     notifyListeners();
     await _persist();
-    if (isCloudSynced) await _sync!.saveWallet(wallet);
+    if (isCloudSynced) _bg(() => _sync!.saveWallet(wallet));
   }
 
   Future<void> addRecurringBill({
@@ -600,7 +721,7 @@ class ExpenseStore extends ChangeNotifier {
     _recurringBills.add(bill);
     notifyListeners();
     await _persist();
-    if (isCloudSynced) await _sync!.saveRecurringBill(bill);
+    if (isCloudSynced) _bg(() => _sync!.saveRecurringBill(bill));
   }
 
   Future<BudgetProgress?> payRecurringBill(RecurringBill bill) async {
@@ -612,7 +733,7 @@ class ExpenseStore extends ChangeNotifier {
       );
     }
     if (isCloudSynced) {
-      await _sync!.markBillPaid(_household.householdId, bill.billId, monthYear);
+      _bg(() => _sync!.markBillPaid(_household.householdId, bill.billId, monthYear));
     }
     return addTransaction(
       amount: bill.amount,
@@ -649,6 +770,7 @@ class ExpenseStore extends ChangeNotifier {
   }
 
   void _seedData() {
+    _fund = {};
     final now = DateTime.now();
     final hid = 'house_baan_maeow_uan';
 

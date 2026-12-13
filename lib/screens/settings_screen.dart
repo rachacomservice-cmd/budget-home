@@ -5,6 +5,7 @@ import '../models/models.dart';
 import '../services/expense_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/formatters.dart';
+import '../widgets/fund_widgets.dart';
 
 class SettingsScreen extends StatelessWidget {
   final ExpenseStore store;
@@ -45,7 +46,46 @@ class SettingsScreen extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          _SectionTitle('ผู้ใช้งานปัจจุบัน (สลับเพื่อทดสอบสิทธิ์ Admin/Member)'),
+          const _SectionTitle('โปรไฟล์ของฉัน'),
+          Card(
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: AppTheme.primary,
+                foregroundColor: Colors.white,
+                child: Text(store.currentUser.initials),
+              ),
+              title: Text(store.currentUser.name,
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: Text([
+                store.currentUser.email,
+                if (store.currentUser.phone.isNotEmpty) store.currentUser.phone,
+                if (store.currentUser.bio.isNotEmpty) store.currentUser.bio,
+              ].join('\n')),
+              isThreeLine: store.currentUser.phone.isNotEmpty ||
+                  store.currentUser.bio.isNotEmpty,
+              trailing: const Icon(Icons.edit_outlined),
+              onTap: () => showProfileDialog(context, store),
+            ),
+          ),
+          const SizedBox(height: 16),
+          const _SectionTitle('งบค่าใช้จ่ายส่วนกลาง'),
+          Card(
+            child: ListTile(
+              leading:
+                  const Icon(Icons.savings_outlined, color: AppTheme.primary),
+              title: Text(store.isFundConfigured
+                  ? 'รวม ${formatBaht(store.monthlyFundTotal)} / เดือน'
+                  : 'ยังไม่ได้ตั้งค่า'),
+              subtitle: Text(store.users
+                  .map((u) =>
+                      '${u.name} ${formatBaht(store.fundContributions[u.userId] ?? 0)}')
+                  .join(' • ')),
+              trailing: const Icon(Icons.edit_outlined),
+              onTap: () => showFundSetupDialog(context, store),
+            ),
+          ),
+          const SizedBox(height: 16),
+          _SectionTitle('สมาชิกในบ้าน (กดค้างเพื่อลบ - เฉพาะ Admin)'),
           Card(
             child: Column(
               children: store.users.map((u) {
@@ -71,6 +111,10 @@ class SettingsScreen extends StatelessWidget {
                           onPressed: () => store.switchCurrentUser(u.userId),
                           child: const Text('สลับผู้ใช้'),
                         ),
+                  onLongPress: store.isAdmin && !isCurrent
+                      ? () => _confirmDelete(context, 'ลบสมาชิก "${u.name}"?',
+                          () => store.removeMember(u.userId))
+                      : null,
                 );
               }).toList(),
             ),
@@ -135,14 +179,28 @@ class SettingsScreen extends StatelessWidget {
                             style:
                                 const TextStyle(fontWeight: FontWeight.w600)),
                         subtitle: Text(w.typeLabel),
-                        trailing: Text(
-                          formatBaht(w.balance),
-                          style: TextStyle(
-                            fontWeight: FontWeight.w700,
-                            color: w.balance < 0
-                                ? AppTheme.expenseRed
-                                : AppTheme.textPrimary,
-                          ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              formatBaht(w.balance),
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: w.balance < 0
+                                    ? AppTheme.expenseRed
+                                    : AppTheme.textPrimary,
+                              ),
+                            ),
+                            if (store.isAdmin && store.wallets.length > 1)
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline_rounded,
+                                    color: AppTheme.expenseRed),
+                                onPressed: () => _confirmDelete(
+                                    context,
+                                    'ลบกระเป๋า "${w.name}"?',
+                                    () => store.deleteWallet(w.walletId)),
+                              ),
+                          ],
                         ),
                       ))
                   .toList(),
@@ -514,6 +572,27 @@ class SettingsScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<void> _confirmDelete(
+    BuildContext context, String message, Future<void> Function() onConfirm) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('ยืนยันการลบ'),
+      content: Text(message),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('ยกเลิก')),
+        FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: AppTheme.expenseRed),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('ลบ')),
+      ],
+    ),
+  );
+  if (ok == true) await onConfirm();
 }
 
 class _SectionTitle extends StatelessWidget {

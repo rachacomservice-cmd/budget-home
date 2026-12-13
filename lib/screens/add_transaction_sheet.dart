@@ -6,6 +6,7 @@ import '../services/slip_ocr_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/calculator_keypad.dart';
 import '../widgets/formatters.dart';
+import '../widgets/fund_widgets.dart';
 
 class AddTransactionSheet extends StatefulWidget {
   final ExpenseStore store;
@@ -158,7 +159,27 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
             ? _filteredCategories.first.categoryId
             : 'cat_food');
 
-    final alert = await widget.store.addTransaction(
+    // Shared expenses need the central fund to be set up first.
+    if (_type == TransactionType.expense &&
+        _scope == TransactionScope.shared &&
+        !widget.store.isFundConfigured) {
+      final ok = await showFundSetupDialog(context, widget.store);
+      if (!ok) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+              content: Text('กรุณาตั้งงบค่าใช้จ่ายส่วนกลางก่อนบันทึกรายการส่วนกลาง')),
+        );
+        return;
+      }
+      if (!mounted) return;
+    }
+
+    // Close the sheet right away; saving continues in the background.
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final savedAmount = _amount;
+    final pending = widget.store.addTransaction(
       amount: _amount,
       type: _type,
       walletId: _selectedWalletId!,
@@ -169,13 +190,12 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
       receiptUrl: _receiptLabel,
       date: _selectedDate,
     );
-
-    if (!mounted) return;
-    Navigator.pop(context);
+    navigator.pop();
+    final alert = await pending;
 
     if (alert != null) {
       final pct = (alert.ratio * 100).toStringAsFixed(0);
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         SnackBar(
           backgroundColor: alert.alertLevel == BudgetAlertLevel.exceeded100
               ? AppTheme.expenseRed
@@ -186,9 +206,9 @@ class _AddTransactionSheetState extends State<AddTransactionSheet> {
         ),
       );
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         SnackBar(
-          content: Text('บันทึกรายการ ${formatBaht(_amount)} เรียบร้อยแล้ว'),
+          content: Text('บันทึกรายการ ${formatBaht(savedAmount)} เรียบร้อยแล้ว'),
         ),
       );
     }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../services/expense_store.dart';
 import '../theme/app_theme.dart';
 import 'add_transaction_sheet.dart';
+import '../widgets/fund_widgets.dart';
 import 'budget_bills_screen.dart';
 import 'home_screen.dart';
 import 'settings_screen.dart';
@@ -18,6 +19,30 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
+  bool _fundPrompted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.addListener(_maybePromptFund);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybePromptFund());
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_maybePromptFund);
+    super.dispose();
+  }
+
+  void _maybePromptFund() {
+    if (_fundPrompted || !mounted) return;
+    final store = widget.store;
+    if (!store.isInitialized || store.isFundConfigured) return;
+    // When cloud-synced, wait until the first fund snapshot has arrived.
+    if (store.isCloudSynced && !store.fundLoaded) return;
+    _fundPrompted = true;
+    showFundSetupDialog(context, store);
+  }
 
   void _openAddSheet() {
     showModalBottomSheet<void>(

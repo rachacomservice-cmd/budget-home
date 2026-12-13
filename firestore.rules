@@ -182,8 +182,10 @@ service cloud.firestore {
 
     function isValidUser(data) {
       return hasRequiredFields(['name', 'email', 'role']) &&
-        hasOnlyAllowedFields(['name', 'email', 'role']) &&
+        hasOnlyAllowedFields(['name', 'email', 'role', 'phone', 'bio']) &&
         validStringLength('name', 1, 100) &&
+        isValidOptionalString('phone', 0, 30) &&
+        isValidOptionalString('bio', 0, 500) &&
         isValidEmail(data.email) &&
         data.role in ['admin', 'member'];
     }
@@ -327,10 +329,23 @@ service cloud.firestore {
             isHouseholdAdmin(householdId) ||
             (isOwner(userId) &&
              isHouseholdMember(householdId) &&
-             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']))
+             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'phone', 'bio']))
           );
 
         // Only household admin can delete members
+        allow delete: if isHouseholdAdmin(householdId);
+      }
+
+      // -------------------------------------------------------------
+      // Central fund contributions (monthly amount per member)
+      // -------------------------------------------------------------
+      match /fund_contributions/{userId} {
+        allow read: if isHouseholdMember(householdId);
+        allow create, update: if isHouseholdMember(householdId) &&
+          (isHouseholdAdmin(householdId) || isOwner(userId)) &&
+          request.resource.data.keys().hasOnly(['amount']) &&
+          request.resource.data.amount is number &&
+          request.resource.data.amount >= 0;
         allow delete: if isHouseholdAdmin(householdId);
       }
 

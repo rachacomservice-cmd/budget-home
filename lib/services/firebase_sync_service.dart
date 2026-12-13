@@ -238,7 +238,8 @@ class FirebaseSyncService {
       'type': tx.type.name,
       'scope': tx.scope.name,
       'note': tx.note,
-      if (tx.receiptUrl != null) 'receipt_url': tx.receiptUrl,
+      if (tx.receiptUrl != null && tx.receiptUrl!.startsWith('http'))
+        'receipt_url': tx.receiptUrl,
       'transaction_date': Timestamp.fromDate(tx.transactionDate),
       'created_at': Timestamp.fromDate(tx.createdAt),
     });
@@ -347,6 +348,76 @@ class FirebaseSyncService {
         .collection('recurring_bills')
         .doc(billId)
         .update({'last_paid_month': monthYear});
+  }
+
+  Future<void> saveUserProfile(
+      String householdId, AppUser user) async {
+    if (!isAvailable) return;
+    await _db
+        .collection('households')
+        .doc(householdId)
+        .collection('users')
+        .doc(user.userId)
+        .set({
+      'name': user.name,
+      'email': user.email,
+      'role': user.role.name,
+      'phone': user.phone,
+      'bio': user.bio,
+    });
+  }
+
+  Future<void> deleteUser(String householdId, String userId) async {
+    if (!isAvailable) return;
+    await _db
+        .collection('households')
+        .doc(householdId)
+        .collection('users')
+        .doc(userId)
+        .delete();
+  }
+
+  Future<void> deleteWallet(String householdId, String walletId) async {
+    if (!isAvailable) return;
+    await _db
+        .collection('households')
+        .doc(householdId)
+        .collection('wallets')
+        .doc(walletId)
+        .delete();
+  }
+
+  Future<void> deleteRecurringBill(String householdId, String billId) async {
+    if (!isAvailable) return;
+    await _db
+        .collection('households')
+        .doc(householdId)
+        .collection('recurring_bills')
+        .doc(billId)
+        .delete();
+  }
+
+  Future<void> saveFundContribution(
+      String householdId, String userId, double amount) async {
+    if (!isAvailable) return;
+    await _db
+        .collection('households')
+        .doc(householdId)
+        .collection('fund_contributions')
+        .doc(userId)
+        .set({'amount': amount});
+  }
+
+  Stream<Map<String, double>> watchFund(String householdId) {
+    return _db
+        .collection('households')
+        .doc(householdId)
+        .collection('fund_contributions')
+        .snapshots()
+        .map((snap) => {
+              for (final d in snap.docs)
+                d.id: ((d.data()['amount'] as num?) ?? 0).toDouble(),
+            });
   }
 
   Reference receiptStorageRef(

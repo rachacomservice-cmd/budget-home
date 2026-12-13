@@ -4,6 +4,7 @@ import '../services/expense_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/charts.dart';
 import '../widgets/formatters.dart';
+import '../widgets/fund_widgets.dart';
 import '../widgets/summary_card.dart';
 import '../widgets/transaction_tile.dart';
 
@@ -73,6 +74,8 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
             const SizedBox(height: 14),
           ],
+          FundCard(store: store),
+          const SizedBox(height: 14),
           SummaryCard(
             summary: summary,
             totalWalletBalance: store.totalWalletBalance,
